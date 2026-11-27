@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>تذكير المهام</title>
+<style>
+:root{--bg:#0f2a2e;--card:#16393e;--ink:#f3efe6;--mute:#8fb0b0;--acc:#e9b44c;--line:#2a5459}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",Tahoma,system-ui,sans-serif;padding:env(safe-area-inset-top) 16px 24px;max-width:520px;margin-inline:auto}
+h1{font-size:1.6rem;margin:20px 0 14px}
+form{background:var(--card);border-radius:14px;padding:14px;display:grid;gap:10px}
+input,select,button{font:inherit;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{background:var(--acc);color:#1b1b1b;border:0;font-weight:700}
+label{font-size:.85rem;color:var(--mute)}
+ul{list-style:none;padding:0;margin:18px 0;display:grid;gap:8px}
+li{background:var(--card);border-radius:12px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;border-inline-start:4px solid var(--acc)}
+li small{display:block;color:var(--mute);margin-top:2px}
+li button{width:auto;background:transparent;color:var(--mute);border:1px solid var(--line);padding:6px 10px}
+.empty{color:var(--mute);text-align:center;padding:20px}
+/* شاشة التنبيه */
+#alarm{position:fixed;inset:0;background:var(--alarm-bg,#0f2a2e);color:var(--alarm-fg,#f3efe6);display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:18px;z-index:9}
+#alarm h2{font-size:2.2rem;margin:0}
+#alarm button{max-width:260px}
+</style>
+</head>
+<body>
+<h1>مهامي</h1>
+
+<form id="f">
+  <input id="title" placeholder="اسم المهمة" required>
+  <div class="row">
+    <div><label>الموعد</label><input id="when" type="datetime-local" required></div>
+    <div><label>التكرار</label>
+      <select id="rep"><option value="">مرة واحدة</option><option value="day">يوميًا</option><option value="week">أسبوعيًا</option></select>
+    </div>
+  </div>
+  <div class="row">
+    <div><label>لون الشاشة</label><input id="bg" type="color" value="#0f2a2e"></div>
+    <div><label>لون الخط</label><input id="fg" type="color" value="#f3efe6"></div>
+  </div>
+  <button>إضافة تذكير</button>
+</form>
+
+<ul id="list"></ul>
+
+<div id="alarm">
+  <h2 id="aTitle"></h2>
+  <p id="aTime"></p>
+  <button id="stop">تم</button>
+</div>
+
+<script>
+const LN = window.Capacitor?.Plugins?.LocalNotifications;
+const CH = 'tasks';
+let tasks = JSON.parse(localStorage.getItem('tasks') || '[]');
+const $ = id => document.getElementById(id);
+const save = () => localStorage.setItem('tasks', JSON.stringify(tasks));
+
+async function setupNative() {
+  if (!LN) { if ('Notification' in window) Notification.requestPermission(); return; }
+  await LN.requestPermissions();
+  await LN.createChannel({ id: CH, name: 'تذكير المهام', importance: 5, visibility: 1, vibration: true });
+  LN.addListener('localNotificationReceived', n => show(n.extra));
+  LN.addListener('localNotificationActionPerformed', a => show(a.notification.extra));
+}
+
+async function schedule(t) {
+  if (!LN) return; // في المتصفح نستخدم مؤقت بسيط (تحت)
+  const at = new Date(t.when);
+  const sched = { at, allowWhileIdle: true };
+  if (t.rep) sched.every = t.rep;
+  await LN.schedule({ notifications: [{
+    id: t.id, title: t.title, body: 'حان موعد المهمة',
+    channelId: CH, schedule: sched, extra: t, ongoing: false
+  }]});
+}
+
+function show(t) {
+  $('alarm').style.setProperty('--alarm-bg', t.bg);
+  $('alarm').style.setProperty('--alarm-fg', t.fg);
+  $('aTitle').textContent = t.title;
+  $('aTime').textContent = new Date(t.when).toLocaleString('ar-EG');
+  $('alarm').style.display = 'flex';
+  navigator.vibrate?.([400, 200, 400]);
+}
+
+function render() {
+  const ul = $('list');
+  ul.innerHTML = tasks.length ? '' : '<div class="empty">لا توجد مهام بعد. أضف أول تذكير.</div>';
+  tasks.sort((a, b) => new Date(a.when) - new Date(b.when)).forEach(t => {
+    const li = document.createElement('li');
+    li.style.borderInlineStartColor = t.bg;
+    li.innerHTML = `<div>${t.title.replace(/</g,'&lt;')}<small>${new Date(t.when).toLocaleString('ar-EG')}</small></div>`;
+    const b = document.createElement('button'); b.textContent = 'حذف';
+    b.onclick = async () => {
+      tasks = tasks.filter(x => x.id !== t.id); save(); render();
+      if (LN) await LN.cancel({ notifications: [{ id: t.id }] });
+    };
+    li.append(b); ul.append(li);
+  });
+}
+
+$('f').onsubmit = async e => {
+  e.preventDefault();
+  const t = { id: Math.floor(Date.now() / 1000), title: $('title').value, when: $('when').value,
+              rep: $('rep').value, bg: $('bg').value, fg: $('fg').value };
+  tasks.push(t); save(); render(); await schedule(t);
+  $('f').reset(); $('bg').value = t.bg; $('fg').value = t.fg;
+};
+
+$('stop').onclick = () => $('alarm').style.display = 'none';
+
+// وضع المتصفح للتجربة فقط: فحص كل 5 ثوانٍ
+if (!LN) setInterval(() => {
+  const now = Date.now();
+  tasks.forEach(t => { if (!t.fired && new Date(t.when) <= now) { t.fired = true; save(); show(t); } });
+}, 5000);
+
+setupNative(); render();
+</script>
+</body>
+</html>
