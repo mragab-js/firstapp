@@ -61,6 +61,8 @@ const save = () => localStorage.setItem('tasks', JSON.stringify(tasks));
 async function setupNative() {
   if (!LN) { if ('Notification' in window) Notification.requestPermission(); return; }
   await LN.requestPermissions();
+  const ex = await LN.checkExactNotificationSetting();
+  if (ex.exact_alarm !== 'granted') await LN.changeExactNotificationSetting();
   await LN.createChannel({ id: CH, name: 'تذكير المهام', importance: 5, visibility: 1, vibration: true });
   LN.addListener('localNotificationReceived', n => show(n.extra));
   LN.addListener('localNotificationActionPerformed', a => show(a.notification.extra));
